@@ -1,0 +1,97 @@
+name: AppSec Scan
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * *"
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  appsec:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Create reports directory
+        run: mkdir -p reports
+
+      - name: Run Trivy filesystem scan
+        id: trivy
+        uses: aquasecurity/trivy-action@0.33.1
+        continue-on-error: true
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          format: sarif
+          output: reports/trivy.sarif
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          limit-severities-for-sarif: true
+          skip-dirs: node_modules,.git
+          exit-code: "1"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Semgrep CE
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install semgrep
+
+      - name: Run Semgrep CE scan
+        id: semgrep
+        continue-on-error: true
+        run: |
+          semgrep scan \
+            --config auto \
+            --metrics off \
+            --exclude node_modules \
+            --sarif \
+            --output reports/semgrep.sarif \
+            --error \
+            .
+
+      - name: Upload Trivy SARIF to GitHub Security
+        if: always() && hashFiles('reports/trivy.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: reports/trivy.sarif
+          category: trivy
+
+      - name: Upload Semgrep SARIF to GitHub Security
+        if: always() && hashFiles('reports/semgrep.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: reports/semgrep.sarif
+          category: semgrep
+
+      - name: Upload raw reports as artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: appsec-reports
+          path: reports/
+          retention-days: 30
+
+      - name: Fail job if findings were detected
+        if: always()
+        run: |
+          if [[ "${{ steps.trivy.outcome }}" == "failure" || "${{ steps.semgrep.outcome }}" == "failure" ]]; then
+            echo "Security findings detected by Trivy and/or Semgrep."
+            exit 1
+          fi

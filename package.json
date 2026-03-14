@@ -1,0 +1,10 @@
+{
+  "name": "mock-bank-api",
+  "version": "1.0.0",
+  "description": "Mock bank API supporting a single user",
+  "dependencies": {
+    "express": "^4.17.1",
+    "body-parser": "^1.19.0"
+  }
+}
+
